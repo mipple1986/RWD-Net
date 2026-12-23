@@ -1,0 +1,189 @@
+datasets:
+  DRIVE:
+    root: "data/raw/DRIVE"
+    sources:
+      - img_dir: "training/images"
+        mask_dir: "training/1st_manual"
+        fov_dir: "training/mask"
+        pool: "train"
+      - img_dir: "validating/images"
+        mask_dir: "validating/1st_manual"
+        fov_dir: "validating/mask"
+        pool: "val"
+      - img_dir: "testing/images"
+        mask_dir: "testing/1st_manual"
+        fov_dir: "testing/mask"
+        pool: "test"
+    seed: 42
+    img_ext: [".tif"]
+    mask_ext: [".gif"]
+    fov_ext: [".gif"]
+    match_mode: "digit_id"
+    fov_mode: "same_stem"
+
+  STARE:
+    root: "data/raw/STARE"
+    sources:
+      - img_dir: "images"
+        mask_dir: "labels"
+        pool: "all"
+    split:
+      method: "ratio"
+      val_ratio: 0.1
+      test_ratio: 0.3
+      seed: 42
+    img_ext: [".ppm"]
+    mask_ext: [".ppm"]
+    match_mode: "stem_prefix"
+    fov_mode: "auto"
+
+  CHASE_DB1:
+    root: "data/raw/CHASE_DB1"
+    sources:
+      - img_dir: "Image"
+        mask_dir: "Masks"
+        pool: "all"
+    split:
+      method: "official"
+      train_count: 20
+      test_count: 8
+      val_count: 2
+      seed: 42
+    img_ext: [".jpg"]
+    mask_ext: [".png"]
+    match_mode: "stem_prefix"
+    fov_mode: "auto"
+
+  HRF:
+    root: "data/raw/HRF"
+    sources:
+      - img_dir: "images"
+        mask_dir: "manual1"
+        fov_dir: "mask"
+        pool: "all"
+    split:
+      method: "stratified"
+      test_per_class: 5
+      val_per_class: 1
+      seed: 42
+    img_ext: [".JPG", ".jpg"]
+    mask_ext: [".tif"]
+    fov_ext: [".tif"]
+    match_mode: "stem"
+    fov_mode: "stem_suffix_mask"
+
+source_domains: ["DRIVE", "STARE", "CHASE_DB1"]
+target_domain: "HRF"
+
+preprocess:
+  patch_size: 512
+  patch_sizes: [512, 384, 256]
+  stride_ratio: 0.5
+  val_stride: 256
+  test_stride: 128
+  min_vessel_ratio: 0.001
+  clahe_clip: 2.0
+  clahe_grid: [8, 8]
+  gamma: 0.5
+  offline_aug:
+    enabled: true
+    apply_to: ["DRIVE", "STARE"]
+    variants:
+      - "orig"
+      - "flip_h"
+      - "flip_v"
+      - "rot90"
+      - "dev1_elastic"
+      - "dev2_lens"
+      - "dev3_vignette"
+      - "dev4_persp"
+      - "dev5_sensor"
+      - "dev6_elastic_lens"
+      - "dev7_mixed"
+
+model:
+  backbone: "upen_mamba"
+  base_ch: 64
+  use_sse: true
+  use_cfe: true
+  use_mamba: true
+  use_smr: true
+  use_multiscale: true
+  d_state: 16
+  d_conv: 4
+  mamba_expand: 2
+  lora:
+    enabled: false
+    inject_after_stageA: false
+    rank: 8
+    alpha: 16.0
+
+train:
+  batch_size: 8
+  epochs: 100
+  pretrain_epochs: 50
+  teacher_epochs: 30
+  warmup_epochs: 50
+  aux_delay: 0
+  decl_ramp_epochs: 0
+  cape_delay: 10
+  patience: 20
+  min_epochs: 15
+  lr: 0.0015
+  weight_decay: 0.0001
+  lr_decl_scale: 0.5
+  num_workers: 0
+  seed: 42
+  device: "cuda"
+
+distill:
+  temperature: 3.0
+  lambda_prob: 3.0
+  lambda_skel: 0.1
+  lambda_sup: 0.5
+  cape_weight: 0.05
+  source_vtdl_weight: 0.5
+  thin_spatial_weight: 2.0
+
+# ★ 新增：Stage C 教师差异化蒸馏配置
+distill_per_teacher:
+  multiscale:
+    prob_weight: 1.5           # ↑ 提升（最强教师）
+    skel_weight: 0.05
+    thin_spatial: 0.5
+  clce:
+    prob_weight: 1.0
+    skel_weight: 0.30
+    thin_spatial: 1.0          # ↓ 从 1.5 降到 1.0
+  vtdl:
+    prob_weight: 0.5           # ↓ 从 2.0 降到 0.5（弱教师不该被补偿）
+    skel_weight: 0.15          # ↓ 从 0.25
+    thin_spatial: 1.0          # ↓ 从 3.0 降到 1.0
+
+loss:
+  alpha: 1.00
+  alpha_start: 1.00
+  alpha_end: 1.00
+  thin_vessel_threshold: 3
+  bce_weight: 1.0
+  dice_weight: 0.5
+  vtdl_weight: 0.0
+  cape_weight: 0.05
+  closs_weight: 0.05
+  ph_weight: 0.1
+  aux_weight: 0.1
+  use_cape: false
+  use_closs: false
+  use_ph: false
+  dataset_weights:
+    DRIVE: 0.8
+    STARE: 0.9
+    CHASE_DB1: 1.3
+    HRF: 1.5
+
+eval:
+  thin_threshold: 3
+  medium_threshold: 7
+  threshold: 0.5
+  use_tta: true
+  tta_views: 3
